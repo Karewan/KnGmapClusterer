@@ -12,6 +12,7 @@ import {
 	type App,
 	type DefineSetupFnComponent,
 	defineComponent,
+	getCurrentInstance,
 	h,
 	type InjectionKey,
 	inject,
@@ -31,6 +32,12 @@ import type { KnAggregates } from "../core/aggregate.ts";
 import { type KnClustererOptions, KnGmapClusterer } from "../layers/cluster-layer.ts";
 import { KnHeatmapLayer, type KnHeatmapOptions } from "../layers/heatmap-layer.ts";
 import { type KnRouteEvent, KnRouteLayer, type KnRouteOptions } from "../layers/route-layer.ts";
+import {
+	type KnShapeEvent,
+	type KnShapeItem,
+	KnShapeLayer,
+	type KnShapeOptions,
+} from "../layers/shape-layer.ts";
 import { type KnZoneEvent, KnZoneLayer, type KnZoneOptions } from "../layers/zone-layer.ts";
 import { KnMaps } from "../maps/map-manager.ts";
 import { type KnHtmlAnchor, KnHtmlMarker } from "../render/html-marker.ts";
@@ -740,10 +747,112 @@ export const KnHeatmapLayerComponent: DefineSetupFnComponent<KnHeatmapLayerProps
 	},
 );
 
+// -------------------------------------------------------------------------------------------------
+// <KnShapeLayer>
+// -------------------------------------------------------------------------------------------------
+
+export interface KnShapeLayerProps {
+	/** items with a shape (not deeply reactive: replace the array to update them) */
+	items?: readonly KnShapeItem[];
+	options?: KnShapeOptions<KnShapeItem>;
+	/** fit the map to the shapes on load (default true) */
+	fit?: boolean;
+}
+
+export type KnShapeLayerEmits = {
+	click: (e: KnShapeEvent<KnShapeItem>) => boolean;
+	hover: (e: KnShapeEvent<KnShapeItem> | null) => boolean;
+};
+
+const SHAPE_EMITS: KnShapeLayerEmits = {
+	click: () => true,
+	hover: () => true,
+};
+
+export const KnShapeLayerComponent: DefineSetupFnComponent<KnShapeLayerProps, KnShapeLayerEmits> =
+	defineComponent(
+		(props: KnShapeLayerProps, { emit, expose, slots }) => {
+			let shapes: KnShapeLayer | null = null;
+			const info = useInfoSlot<KnShapeEvent<KnShapeItem>>(slots);
+			const instance = getCurrentInstance();
+
+			const options = (): KnShapeOptions<KnShapeItem> => {
+				const o = props.options ?? {};
+				// the layer is interactive only when an event is listened to (@click, @hover)
+				const listen = (name: string): boolean =>
+					instance?.vnode.props?.[name] !== undefined &&
+					instance.vnode.props[name] !== null;
+				return {
+					...o,
+					...(info.content
+						? {
+								infoWindow: info.content,
+							}
+						: {}),
+					...(o.onClick || listen("onClick")
+						? {
+								onClick: (e: KnShapeEvent<KnShapeItem>) => {
+									o.onClick?.(e);
+									emit("click", e);
+								},
+							}
+						: {}),
+					...(o.onHover || listen("onHover")
+						? {
+								onHover: (e: KnShapeEvent<KnShapeItem> | null) => {
+									o.onHover?.(e);
+									emit("hover", e);
+								},
+							}
+						: {}),
+				};
+			};
+
+			whenMap((map) => {
+				shapes = new KnShapeLayer(map, options());
+				void shapes.load(toRaw(props.items ?? []), {
+					fit: props.fit ?? true,
+				});
+			});
+
+			watch(
+				() => props.items,
+				(items) =>
+					shapes?.load(toRaw(items ?? []), {
+						fit: false,
+					}),
+			);
+			watch(
+				() => props.options,
+				() => shapes?.setOptions(options()),
+			);
+
+			onBeforeUnmount(() => {
+				shapes?.destroy();
+				shapes = null;
+			});
+
+			expose({
+				getLayer: () => shapes,
+			});
+			return () => info.render();
+		},
+		{
+			name: "KnShapeLayer",
+			props: [
+				"items",
+				"options",
+				"fit",
+			],
+			emits: SHAPE_EMITS,
+		},
+	);
+
 export {
 	KnHeatmapLayerComponent as KnHeatmapLayer,
 	KnHtmlMarkerComponent as KnHtmlMarker,
 	KnRouteLayerComponent as KnRouteLayer,
+	KnShapeLayerComponent as KnShapeLayer,
 	KnZoneLayerComponent as KnZoneLayer,
 };
 
@@ -758,5 +867,6 @@ export const KnGmapPlugin: {
 		app.component("KnHtmlMarker", KnHtmlMarkerComponent);
 		app.component("KnZoneLayer", KnZoneLayerComponent);
 		app.component("KnHeatmapLayer", KnHeatmapLayerComponent);
+		app.component("KnShapeLayer", KnShapeLayerComponent);
 	},
 };

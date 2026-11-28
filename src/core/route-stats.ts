@@ -31,7 +31,8 @@ export interface RouteStatsOptions<T> {
 	readonly stopSpeed?: number | undefined;
 }
 
-const EARTH_RADIUS = 6_371_008.8;
+/** Mean earth radius in meters (haversine distances, shapes) */
+export const EARTH_RADIUS = 6_371_008.8;
 const RAD = Math.PI / 180;
 
 /** Great circle distance in meters between two points (x = longitude, y = latitude) */

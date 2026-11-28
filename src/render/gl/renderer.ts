@@ -6,7 +6,17 @@
 import type { KnView } from "../view.ts";
 import { Atlas } from "./atlas.ts";
 import type { InstanceBuffer } from "./instances.ts";
-import { CIRCLE, HEAT, type Layout, LINE, POLY, SPRITE } from "./layouts.ts";
+import {
+	CIRCLE,
+	HEAT,
+	type Layout,
+	LINE,
+	POLY,
+	SHAPE_CIRCLE,
+	SHAPE_FILL,
+	SHAPE_LINE,
+	SPRITE,
+} from "./layouts.ts";
 import {
 	CIRCLE_FS,
 	CIRCLE_VS,
@@ -18,9 +28,16 @@ import {
 	HEAT_SPLAT_VS,
 	LINE_FS,
 	LINE_VS,
+	SHAPE_CIRCLE_FS,
+	SHAPE_CIRCLE_VS,
+	SHAPE_FILL_FS,
+	SHAPE_FILL_VS,
+	SHAPE_LINE_VS,
+	SHAPE_STYLE_WIDTH,
 	SPRITE_FS,
 	SPRITE_VS,
 } from "./shaders.ts";
+import type { StyleTexture } from "./styles.ts";
 
 interface Program {
 	readonly program: WebGLProgram;
@@ -56,6 +73,9 @@ const UNIFORMS = [
 	"u_shape",
 	"u_heat",
 	"u_lut",
+	"u_styles",
+	"u_width",
+	"u_strokeWidth",
 ];
 
 export interface DrawOptions {
@@ -76,6 +96,35 @@ export interface LineDrawOptions extends DrawOptions {
 				number,
 		  ]
 		| null;
+}
+
+/** Geometry of the shapes (see core/shape-pack.ts), uploaded once (static) */
+export interface ShapeGeometry {
+	/** polygons vertices: x high, y high, x low, y low */
+	readonly pos: Float32Array;
+	/** shape index of each vertex */
+	readonly ids: Float32Array;
+	readonly vertexCount: number;
+	/** fill triangles (vertex indices) */
+	readonly tris: Uint32Array;
+	readonly triCount: number;
+	/** circles: x high, y high, x low, y low, world radius, shape index */
+	readonly circ: Float32Array;
+	readonly circleCount: number;
+}
+
+interface GpuShapes {
+	readonly generation: number;
+	readonly buffers: readonly WebGLBuffer[];
+	readonly fill: WebGLVertexArrayObject;
+	readonly line: WebGLVertexArrayObject;
+	readonly circle: WebGLVertexArrayObject;
+}
+
+interface GpuStyles {
+	readonly generation: number;
+	readonly tex: WebGLTexture;
+	rows: number;
 }
 
 function compile(gl: WebGL2RenderingContext, type: number, source: string): WebGLShader {
@@ -129,6 +178,11 @@ export class Renderer {
 	private fill!: Program;
 	private heatSplat!: Program;
 	private heatColor!: Program;
+	private shapeFill!: Program;
+	private shapeLine!: Program;
+	private shapeCircle!: Program;
+	private readonly shapes = new WeakMap<ShapeGeometry, GpuShapes>();
+	private readonly styles = new WeakMap<StyleTexture, GpuStyles>();
 	/** offscreen target of the heatmaps */
 	private heatTarget: {
 		readonly fb: WebGLFramebuffer;
@@ -153,6 +207,9 @@ export class Renderer {
 		this.fill = createProgram(gl, FILL_VS, FILL_FS, POLY);
 		this.heatSplat = createProgram(gl, HEAT_SPLAT_VS, HEAT_SPLAT_FS, HEAT);
 		this.heatColor = createProgram(gl, HEAT_COLOR_VS, HEAT_COLOR_FS, POLY);
+		this.shapeFill = createProgram(gl, SHAPE_FILL_VS, SHAPE_FILL_FS, SHAPE_FILL);
+		this.shapeLine = createProgram(gl, SHAPE_LINE_VS, LINE_FS, SHAPE_LINE);
+		this.shapeCircle = createProgram(gl, SHAPE_CIRCLE_VS, SHAPE_CIRCLE_FS, SHAPE_CIRCLE);
 		this.heatTarget = null;
 	}
 
@@ -393,6 +450,216 @@ export class Renderer {
 			];
 			gl.uniform4f(p.uniforms["u_colorOverride"] ?? null, c[0], c[1], c[2], c[3]);
 		});
+	}
+
+	/**
+	 * Shapes of a KnShapeLayer, 3 draw calls whatever their number: polygon fills (triangles),
+	 * circles (signed distance, fill and border), polygon outlines (instances over the vertices)
+	 * @param strokeWidth border width in CSS px
+	 */
+	drawShapes(
+		geo: ShapeGeometry,
+		styles: StyleTexture,
+		strokeWidth: number,
+		opts: DrawOptions = {},
+	): void {
+		const view = this.view;
+		if (!view || (geo.vertexCount === 0 && geo.circleCount === 0)) {
+			return;
+		}
+		const gl = this.gl;
+		const gpu = this.shapeBuffers(geo);
+		this.bindStyles(styles, 4);
+
+		const pass = (p: Program, vao: WebGLVertexArrayObject, draw: () => void): void => {
+			gl.useProgram(p.program);
+			gl.bindVertexArray(vao);
+			this.setViewUniforms(p, view, opts);
+			gl.uniform1i(p.uniforms["u_styles"] ?? null, 4);
+			gl.uniform1f(p.uniforms["u_width"] ?? null, strokeWidth);
+			gl.uniform1f(p.uniforms["u_strokeWidth"] ?? null, strokeWidth);
+			for (const offset of view.worldOffsets) {
+				gl.uniform1f(p.uniforms["u_worldOffset"] ?? null, offset);
+				draw();
+			}
+		};
+
+		if (geo.triCount > 0) {
+			pass(this.shapeFill, gpu.fill, () =>
+				gl.drawElements(gl.TRIANGLES, geo.triCount, gl.UNSIGNED_INT, 0),
+			);
+		}
+		if (geo.circleCount > 0) {
+			pass(this.shapeCircle, gpu.circle, () =>
+				gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, geo.circleCount),
+			);
+		}
+		if (strokeWidth > 0 && geo.vertexCount > 1) {
+			pass(this.shapeLine, gpu.line, () =>
+				gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, geo.vertexCount - 1),
+			);
+		}
+		gl.bindVertexArray(null);
+	}
+
+	/** GPU buffers of a shape geometry (created on first use, and after a context loss) */
+	private shapeBuffers(geo: ShapeGeometry): GpuShapes {
+		const existing = this.shapes.get(geo);
+		if (existing && existing.generation === this.generation) {
+			return existing;
+		}
+		const gl = this.gl;
+		const upload = (target: number, data: ArrayBufferView): WebGLBuffer => {
+			const b = gl.createBuffer() as WebGLBuffer;
+			gl.bindBuffer(target, b);
+			gl.bufferData(target, data, gl.STATIC_DRAW);
+			return b;
+		};
+		const attrib = (
+			p: Program,
+			name: string,
+			size: number,
+			stride: number,
+			offset: number,
+			divisor: number,
+		): void => {
+			const loc = p.attribs[name] ?? -1;
+			if (loc >= 0) {
+				gl.enableVertexAttribArray(loc);
+				gl.vertexAttribPointer(loc, size, gl.FLOAT, false, stride, offset);
+				gl.vertexAttribDivisor(loc, divisor);
+			}
+		};
+
+		const pos = upload(gl.ARRAY_BUFFER, geo.pos.subarray(0, geo.vertexCount * 4));
+		const ids = upload(gl.ARRAY_BUFFER, geo.ids.subarray(0, geo.vertexCount));
+		const circ = upload(gl.ARRAY_BUFFER, geo.circ.subarray(0, geo.circleCount * 6));
+
+		// fills: indexed triangles (the element buffer is part of the VAO state)
+		const fill = gl.createVertexArray() as WebGLVertexArrayObject;
+		gl.bindVertexArray(fill);
+		gl.bindBuffer(gl.ARRAY_BUFFER, pos);
+		attrib(this.shapeFill, "a_posHi", 2, 16, 0, 0);
+		attrib(this.shapeFill, "a_posLo", 2, 16, 8, 0);
+		gl.bindBuffer(gl.ARRAY_BUFFER, ids);
+		attrib(this.shapeFill, "a_shape", 1, 4, 0, 0);
+		const tris = upload(gl.ELEMENT_ARRAY_BUFFER, geo.tris.subarray(0, geo.triCount));
+
+		// outlines: segment i from vertex i to vertex i + 1 (same buffers, shifted by one vertex)
+		const line = gl.createVertexArray() as WebGLVertexArrayObject;
+		gl.bindVertexArray(line);
+		gl.bindBuffer(gl.ARRAY_BUFFER, pos);
+		attrib(this.shapeLine, "a_aHi", 2, 16, 0, 1);
+		attrib(this.shapeLine, "a_aLo", 2, 16, 8, 1);
+		attrib(this.shapeLine, "a_bHi", 2, 16, 16, 1);
+		attrib(this.shapeLine, "a_bLo", 2, 16, 24, 1);
+		gl.bindBuffer(gl.ARRAY_BUFFER, ids);
+		attrib(this.shapeLine, "a_shapeA", 1, 4, 0, 1);
+		attrib(this.shapeLine, "a_shapeB", 1, 4, 4, 1);
+
+		const circle = gl.createVertexArray() as WebGLVertexArrayObject;
+		gl.bindVertexArray(circle);
+		gl.bindBuffer(gl.ARRAY_BUFFER, circ);
+		attrib(this.shapeCircle, "a_posHi", 2, 24, 0, 1);
+		attrib(this.shapeCircle, "a_posLo", 2, 24, 8, 1);
+		attrib(this.shapeCircle, "a_radius", 1, 24, 16, 1);
+		attrib(this.shapeCircle, "a_shape", 1, 24, 20, 1);
+		gl.bindVertexArray(null);
+
+		const gpu: GpuShapes = {
+			generation: this.generation,
+			buffers: [
+				pos,
+				ids,
+				circ,
+				tris,
+			],
+			fill,
+			line,
+			circle,
+		};
+		this.shapes.set(geo, gpu);
+		return gpu;
+	}
+
+	/** Upload the changed rows of a style texture and bind it on a texture unit */
+	private bindStyles(styles: StyleTexture, unit: number): void {
+		const gl = this.gl;
+		let gpu = this.styles.get(styles);
+		gl.activeTexture(gl.TEXTURE0 + unit);
+		if (!gpu || gpu.generation !== this.generation) {
+			gpu = {
+				generation: this.generation,
+				tex: gl.createTexture() as WebGLTexture,
+				rows: -1,
+			};
+			this.styles.set(styles, gpu);
+			gl.bindTexture(gl.TEXTURE_2D, gpu.tex);
+			gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+			gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+			gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+			gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+		} else {
+			gl.bindTexture(gl.TEXTURE_2D, gpu.tex);
+		}
+
+		const bytes = new Uint8Array(styles.data.buffer, styles.data.byteOffset);
+		if (gpu.rows !== styles.rows) {
+			gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
+			gl.texImage2D(
+				gl.TEXTURE_2D,
+				0,
+				gl.RGBA8,
+				SHAPE_STYLE_WIDTH,
+				styles.rows,
+				0,
+				gl.RGBA,
+				gl.UNSIGNED_BYTE,
+				bytes,
+			);
+			gpu.rows = styles.rows;
+		} else if (styles.dirtyMin < styles.dirtyMax) {
+			const row = styles.dirtyMin;
+			const rows = styles.dirtyMax - row;
+			gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
+			gl.texSubImage2D(
+				gl.TEXTURE_2D,
+				0,
+				0,
+				row,
+				SHAPE_STYLE_WIDTH,
+				rows,
+				gl.RGBA,
+				gl.UNSIGNED_BYTE,
+				bytes.subarray(row * SHAPE_STYLE_WIDTH * 4, (row + rows) * SHAPE_STYLE_WIDTH * 4),
+			);
+		}
+		styles.dirtyMin = 0;
+		styles.dirtyMax = 0;
+	}
+
+	/** Free the GPU resources of a shape geometry */
+	releaseShapes(geo: ShapeGeometry): void {
+		const gpu = this.shapes.get(geo);
+		if (gpu && gpu.generation === this.generation) {
+			const gl = this.gl;
+			for (const b of gpu.buffers) {
+				gl.deleteBuffer(b);
+			}
+			gl.deleteVertexArray(gpu.fill);
+			gl.deleteVertexArray(gpu.line);
+			gl.deleteVertexArray(gpu.circle);
+		}
+		this.shapes.delete(geo);
+	}
+
+	/** Free the texture of a style texture */
+	releaseStyles(styles: StyleTexture): void {
+		const gpu = this.styles.get(styles);
+		if (gpu && gpu.generation === this.generation) {
+			this.gl.deleteTexture(gpu.tex);
+		}
+		this.styles.delete(styles);
 	}
 
 	/** Uniforms of the view (projection) */

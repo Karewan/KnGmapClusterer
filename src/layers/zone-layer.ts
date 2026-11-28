@@ -238,7 +238,6 @@ export class KnZoneLayer<T extends KnPoint = KnPoint> {
 	private readonly labelLayer: OverlayLayer;
 	private dirty = true;
 	private atlasGen = -1;
-	private zoom = Number.NaN;
 	private renderer: Renderer | null = null;
 
 	constructor(map: google.maps.Map, options: KnZoneOptions<T> = {}) {
@@ -251,7 +250,7 @@ export class KnZoneLayer<T extends KnPoint = KnPoint> {
 			get zIndex(): number {
 				return self.opts.zIndex ?? -5;
 			},
-			render: (r, view) => this.render(r, view),
+			render: (r) => this.render(r),
 			hitTest: (view, x, y) => this.hitTest(view, x, y),
 			click: (hit, e) => this.onClick(hit, e),
 			hover: () => undefined,
@@ -649,13 +648,14 @@ export class KnZoneLayer<T extends KnPoint = KnPoint> {
 	// Render
 	// ---------------------------------------------------------------------------------------------
 
-	private render(r: Renderer, view: KnView): boolean {
+	private render(r: Renderer): boolean {
 		this.renderer = r;
-		if (this.dirty || r.atlas.generation !== this.atlasGen || view.zoom !== this.zoom) {
+		// world coordinates and sizes in px: nothing to rebuild when the zoom changes
+		if (this.dirty || r.atlas.generation !== this.atlasGen) {
 			const gen = r.atlas.generation;
-			this.rebuild(r, view);
+			this.rebuild(r);
 			if (r.atlas.generation !== gen) {
-				this.rebuild(r, view);
+				this.rebuild(r);
 			}
 		}
 
@@ -665,11 +665,10 @@ export class KnZoneLayer<T extends KnPoint = KnPoint> {
 		return false;
 	}
 
-	private rebuild(r: Renderer, view: KnView): void {
+	private rebuild(r: Renderer): void {
 		const atlas = r.atlas;
 		this.dirty = false;
 		this.atlasGen = atlas.generation;
-		this.zoom = view.zoom;
 		this.polyBuf.clear();
 		this.polys = [];
 		this.lines.clear();

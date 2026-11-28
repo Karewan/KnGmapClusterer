@@ -8,6 +8,18 @@ export type { HeatAggregate as KnHeatAggregate } from "./core/heatmap.ts";
 export { abbreviateCount, latY, lngX, xLng, yLat } from "./core/mercator.ts";
 export { haversine, type KnRouteStats, routeStats } from "./core/route-stats.ts";
 export {
+	circleToRing,
+	type KnBounds,
+	type KnCircleShape,
+	type KnPolygonShape,
+	type KnShape,
+	pointInRing,
+	ringArea,
+	ringSelfIntersects,
+	shapeBounds,
+	shapeContains,
+} from "./core/shapes.ts";
+export {
 	type KnClustererOptions,
 	type KnClusterOptions,
 	KnGmapClusterer,
@@ -26,6 +38,13 @@ export {
 	type KnRouteOptions,
 	type KnRoutePoints,
 } from "./layers/route-layer.ts";
+export {
+	type KnShapeEvent,
+	type KnShapeItem,
+	type KnShapeLabelOptions,
+	KnShapeLayer,
+	type KnShapeOptions,
+} from "./layers/shape-layer.ts";
 export {
 	type KnZone,
 	type KnZoneEvent,

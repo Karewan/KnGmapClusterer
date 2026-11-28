@@ -90,16 +90,22 @@ export class WorkerUnavailableError extends Error {
 /**
  * Run a task in the worker if requested and available, else on the main thread.
  * Buffers of the task are transferred (unusable after the call) when using the worker.
+ * @param local runs the task on the main thread (ex: in slices) instead of runTask() in one go
  */
 export function runInWorker(
 	createTask: () => WorkerTask,
 	useWorker: boolean,
+	local?: (task: WorkerTask) => Promise<WorkerResult>,
 ): Promise<WorkerResult> {
 	return new Promise<WorkerResult>((resolve, reject) => {
 		const w = useWorker ? getWorker() : null;
 		const task = createTask();
 
 		if (!w) {
+			if (local) {
+				local(task).then(resolve, reject);
+				return;
+			}
 			// let the browser paint before blocking the main thread
 			setTimeout(
 				() =>
@@ -120,11 +126,15 @@ export function runInWorker(
 			reject: (e) => {
 				if (e instanceof WorkerUnavailableError) {
 					// fallback: rebuild the task (the transferred buffers are gone)
-					runLocally({
-						task: createTask(),
-						resolve,
-						reject,
-					});
+					if (local) {
+						local(createTask()).then(resolve, reject);
+					} else {
+						runLocally({
+							task: createTask(),
+							resolve,
+							reject,
+						});
+					}
 				} else {
 					reject(e);
 				}

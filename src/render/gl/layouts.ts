@@ -107,6 +107,36 @@ export const LINE: Layout = layout([
 	f("a_width", 1),
 ]);
 
+/**
+ * Shapes (KnShapeLayer): attributes of the programs only, the buffers are packed by
+ * core/shape-pack.ts and bound by Renderer.drawShapes()
+ */
+export const SHAPE_FILL: Layout = layout(
+	[
+		f("a_posHi", 2),
+		f("a_posLo", 2),
+		f("a_shape", 1),
+	],
+	true,
+);
+
+/** Outlines: instances over consecutive vertices (a = vertex i, b = vertex i + 1) */
+export const SHAPE_LINE: Layout = layout([
+	f("a_aHi", 2),
+	f("a_aLo", 2),
+	f("a_bHi", 2),
+	f("a_bLo", 2),
+	f("a_shapeA", 1),
+	f("a_shapeB", 1),
+]);
+
+export const SHAPE_CIRCLE: Layout = layout([
+	f("a_posHi", 2),
+	f("a_posLo", 2),
+	f("a_radius", 1),
+	f("a_shape", 1),
+]);
+
 // Offsets used when writing the instances
 export const S = SPRITE.offsets as {
 	a_posHi: number;

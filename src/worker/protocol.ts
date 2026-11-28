@@ -10,6 +10,12 @@ import {
 	type ClusterIndexOptions,
 	clusterIndexTransferables,
 } from "../core/cluster-index.ts";
+import {
+	buildShapes,
+	type PackedShapes,
+	packTransferables,
+	type ShapeInput,
+} from "../core/shape-pack.ts";
 import { simplifyImportance } from "../core/simplify.ts";
 import { buildZones, type PackedZones, type ZoneHullOptions } from "../core/zones.ts";
 
@@ -32,6 +38,10 @@ export type WorkerTask =
 			readonly groups: Int32Array;
 			readonly count: number;
 			readonly options: ZoneHullOptions;
+	  }
+	| {
+			readonly type: "shapes";
+			readonly input: ShapeInput;
 	  };
 
 export type WorkerResult =
@@ -46,6 +56,10 @@ export type WorkerResult =
 	| {
 			readonly type: "zones";
 			readonly zones: PackedZones;
+	  }
+	| {
+			readonly type: "shapes";
+			readonly shapes: PackedShapes;
 	  };
 
 export interface WorkerRequest {
@@ -81,6 +95,14 @@ export function taskTransferables(task: WorkerTask): ArrayBuffer[] {
 			task.groups.buffer as ArrayBuffer,
 		];
 	}
+	if (task.type === "shapes") {
+		return [
+			task.input.kinds.buffer as ArrayBuffer,
+			task.input.coords.buffer as ArrayBuffer,
+			task.input.offsets.buffer as ArrayBuffer,
+			task.input.circles.buffer as ArrayBuffer,
+		];
+	}
 	return [
 		task.xs.buffer as ArrayBuffer,
 		task.ys.buffer as ArrayBuffer,
@@ -99,6 +121,9 @@ export function resultTransferables(result: WorkerResult): ArrayBuffer[] {
 			result.zones.labels.buffer as ArrayBuffer,
 		];
 	}
+	if (result.type === "shapes") {
+		return packTransferables(result.shapes);
+	}
 	return [
 		result.importance.buffer as ArrayBuffer,
 	];
@@ -116,6 +141,12 @@ export function runTask(task: WorkerTask): WorkerResult {
 		return {
 			type: "zones",
 			zones: buildZones(task.xs, task.ys, task.groups, task.count, task.options),
+		};
+	}
+	if (task.type === "shapes") {
+		return {
+			type: "shapes",
+			shapes: buildShapes(task.input),
 		};
 	}
 	return {

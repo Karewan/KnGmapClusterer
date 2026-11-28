@@ -1,6 +1,6 @@
 # KnGmapClusterer
 
-Ultra fast WebGL2 marker clusterer, routes and map manager for Google Maps.
+Ultra fast WebGL2 marker clusterer, routes, shapes and map manager for Google Maps.
 
 - **Fast**: clustering 30 to 40% faster than supercluster 9, index built in a Web Worker,
   everything drawn with WebGL2 (one draw call per layer): 200k+ markers stay fluid.
@@ -8,9 +8,9 @@ Ultra fast WebGL2 marker clusterer, routes and map manager for Google Maps.
 - **Simple API**: `new KnGmapClusterer(map).load(points)`, points are `{ x: lng, y: lat, ...yours }`.
 - **Features**: dynamic cluster style (closure), aggregates (sum, min, max, avg, countBy), donut
   clusters, pinned markers, duplicates (spiderfy or browsed in the info window), CSS styled info
-  windows, SVG icons builder, zones (smooth perimeter of groups instead of clusters), routes with
-  direction arrows and statistics, map instances manager, OSM / IGN tile layers, themes, static
-  maps, Vue 3 components.
+  windows, SVG icons builder, zones (smooth perimeter of groups instead of clusters), shapes
+  (circles and polygons), routes with direction arrows and statistics, map instances manager,
+  OSM / IGN tile layers, themes, static maps, Vue 3 components.
 - **TypeScript**: strict types everywhere, zero runtime dependency.
 
 ## Install
@@ -188,6 +188,62 @@ The hulls are computed in the worker (concaveman algorithm: 20k points in about 
 the GPU with the stencil buffer (exact polygon, concave included) and outlined with anti-aliased
 segments. The label is placed at the pole of inaccessibility (inside, even for a C shaped zone).
 
+## Shapes
+
+Circles (radius in meters) and polygons: tens of thousands of shapes without freezing the page.
+
+```ts
+import { KnShapeLayer } from "kn-gmap-clusterer";
+
+const areas = new KnShapeLayer<Area>(map, {
+	color: (a) => (a.highlighted ? "#d93025" : "#1a73e8"), // or a single color, default #1a73e8
+	fillOpacity: 0.15,
+	hoverFillOpacity: 0.3, // default fillOpacity + 0.15
+	strokeWidth: 2, // 0 for no border
+	labels: { text: (a) => a.name }, // default: a.label, false to hide them
+	onClick: (e) => select(e.item), // the smallest shape wins when they are nested
+	onHover: (e) => {}, // event or null
+	infoWindow: (e) => `<b>${e.item.name}</b>`, // opened at the clicked position
+	zIndex: -6, // below the zones and the clusterers, above the routes
+});
+await areas.load([
+	{ shape: { kind: "circle", x: 2.3376, y: 48.8606, radius: 350 }, name: "Louvre" },
+	{ shape: { kind: "polygon", ring: [{ x: 2.3, y: 48.8 }, { x: 2.4, y: 48.8 }, { x: 2.35, y: 48.9 }] }, name: "Paris" },
+]);
+areas.getAt({ x: 2.35, y: 48.85 }); // items containing the position, the smallest first
+areas.setHidden(item, true); // ex: while a google.maps.Polygon / Circle edits it
+areas.fitBounds();
+```
+
+- **Geometry**: a point is inside a circle when its haversine distance to the center is at most the
+  radius. Polygon edges are straight on the map (like a `google.maps.Polygon` with
+  `geodesic: false`), the ring is closed implicitly (a repeated first point is ignored), even-odd
+  rule.
+- **Immutable shapes**: to change a shape, replace its `shape` object and call `load()` again: the
+  unchanged shape objects are not rebuilt.
+- **Performance**: the main thread only copies the coordinates, the projection and the
+  triangulation (earcut) run in the worker above 20k vertices (`worker` option), else in slices of
+  8 ms. 4 draw calls whatever the number of shapes, the geometry is never rebuilt when panning or
+  zooming, the hover, the hidden shapes and the colors update a style texture, and the labels are only
+  rasterized for the visible shapes large enough to hold them (4 ms per frame at most).
+- **Clicks**: without `onClick`, `onHover`, `infoWindow` and `hoverFillOpacity`, the layer ignores
+  the pointer (no pointer cursor over the shapes).
+
+Editing: the Drawing Library of Google Maps is no longer available. Edit a shape with an editable
+`google.maps.Polygon` or `google.maps.Circle`, hide it in the layer with `setHidden()` meanwhile,
+and validate the result with `ringSelfIntersects()` (see `examples/shapes.ts`). Helpers:
+
+```ts
+import { circleToRing, pointInRing, ringArea, ringSelfIntersects, shapeBounds, shapeContains } from "kn-gmap-clusterer";
+
+shapeContains(shape, { x: 2.35, y: 48.85 }); // boolean
+shapeBounds(shapes); // { west, south, east, north } of one shape or an array, for map.fitBounds()
+pointInRing({ x: 2.35, y: 48.85 }, ring);
+ringArea(ring); // m², on the sphere
+ringSelfIntersects(ring); // true if the polygon crosses or touches itself
+circleToRing(circle, 64); // polygon of 64 points at `radius` meters from the center
+```
+
 ## Heatmap
 
 Weighted heatmap: each point contributes with its value.
@@ -278,12 +334,13 @@ app.use(KnGmapPlugin);
 	</KnClusterLayer>
 	<KnZoneLayer :points="sites" v-model:open="openZone" />
 	<KnHeatmapLayer :points="measures" :options="{ radius: 30 }" />
+	<KnShapeLayer :items="areas" :options="areaOptions" @click="onArea" />
 	<KnRouteLayer :points="track" />
 	<KnHtmlMarker :x="2.35" :y="48.85"><div class="popup">Paris</div></KnHtmlMarker>
 </KnMap>
 ```
 
-Use `shallowRef` for the points: deep reactivity on large arrays is very slow. Components using
+Use `shallowRef` for the points and the shapes: deep reactivity on large arrays is very slow. Components using
 the same `map-key` reuse the same Google Maps instance.
 
 ## Migration from v4

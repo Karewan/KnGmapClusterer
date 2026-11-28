@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="en">
+	<head>
+		<meta charset="utf-8">
+		<meta name="viewport" content="width=device-width, initial-scale=1">
+		<title>Shapes - KnGmapClusterer</title>
+		<link rel="stylesheet" href="./style.css">
+		<style>
+		#hover {
+			margin-top: 8px;
+			color: var(--muted);
+		}
+		</style>
+	</head>
+	<body>
+		<div id="map"></div>
+		<div class="panel">
+			<h1>Shapes</h1>
+			<div>
+				Circles (radius in meters) and polygons drawn with WebGL2. Click a shape (the
+				smallest one wins when they are nested), then edit it with a native
+				google.maps.Polygon / Circle (right click on a vertex removes it).
+				<a href="../index.html">← examples</a>
+			</div>
+			<div class="row" id="volumes"></div>
+			<div class="row">
+				<input type="checkbox" id="labels" checked>
+				<span>labels</span>
+				<input type="checkbox" id="noworker">
+				<span>no worker (slices on the main thread)</span>
+			</div>
+			<div class="row">
+				<button type="button" id="edit" disabled>Edit</button>
+				<button type="button" id="save" hidden>Save</button>
+				<button type="button" id="cancel" hidden>Cancel</button>
+			</div>
+			<div id="info"></div>
+			<div id="hover"></div>
+			<div id="fps"></div>
+		</div>
+		<script type="module" src="./shapes.ts"></script>
+	</body>
+</html>

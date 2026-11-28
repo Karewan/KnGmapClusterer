@@ -1,6 +1,14 @@
 KnGmapClusterer Changelog
 ==========
 
+5.1.0 (2026-11-28):
+----------------------------
+* KnShapeLayer: circles (radius in meters) and polygons drawn with WebGL2: built in the worker or in slices of 8 ms (no freeze), 4 draw calls whatever the number of shapes, geometry never rebuilt when panning or zooming, hover, labels, nested shapes (the smallest wins the clicks), getAt(), setHidden() (editing with a native google.maps.Polygon / Circle), geometry cached by shape object on reload
+* Shape helpers: shapeContains(), shapeBounds(), pointInRing(), circleToRing(), ringArea(), ringSelfIntersects()
+* Vue: <KnShapeLayer> component
+* KnZoneLayer: the zones are no longer rebuilt on every zoom change
+* Examples: shapes (up to 50k shapes, native editing), shapes page in the Vue example
+
 5.0.1 (2026-10-06):
 ----------------------------
 * Tile layers: referrerPolicy option (forced on the tile images, even when the page is in no-referrer)

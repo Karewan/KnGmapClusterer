@@ -358,3 +358,154 @@ void main() {
 	o_color = vec4(c.rgb * a, a);
 }
 `;
+
+// -------------------------------------------------------------------------------------------------
+// Shapes (KnShapeLayer): colors read in a style texture, 2 texels per shape (fill, stroke), rows of
+// SHAPE_STYLE_WIDTH texels. A transparent shape is collapsed in the vertex shader (no fragment).
+// -------------------------------------------------------------------------------------------------
+
+/** Texels per row of the style texture */
+export const SHAPE_STYLE_WIDTH = 2048;
+
+const SHAPE_STYLE = /* glsl */ `
+uniform highp sampler2D u_styles;
+
+// slot 0: fill color, 1: stroke color (straight alpha)
+vec4 shapeStyle(float shape, int slot) {
+	int t = int(shape + 0.5) * 2 + slot;
+	return texelFetch(u_styles, ivec2(t % ${SHAPE_STYLE_WIDTH}, t / ${SHAPE_STYLE_WIDTH}), 0);
+}
+
+// outside of the clip space: the primitive is discarded
+const vec4 HIDDEN = vec4(2.0, 2.0, 2.0, 1.0);
+`;
+
+export const SHAPE_FILL_VS: string = /* glsl */ `${COMMON}${SHAPE_STYLE}
+in vec2 a_posHi;
+in vec2 a_posLo;
+in float a_shape;
+flat out vec4 v_color;
+void main() {
+	vec4 c = shapeStyle(a_shape, 0);
+	v_color = premultiply(c) * u_opacity;
+	gl_Position = c.a > 0.0 ? toClip(project(a_posHi, a_posLo)) : HIDDEN;
+}
+`;
+
+export const SHAPE_FILL_FS: string = /* glsl */ `#version 300 es
+precision mediump float;
+flat in vec4 v_color;
+out vec4 o_color;
+void main() {
+	o_color = v_color;
+}
+`;
+
+/** Outlines, same fragment shader as the lines (LINE_FS) */
+export const SHAPE_LINE_VS: string = /* glsl */ `${COMMON}${SHAPE_STYLE}
+in vec2 a_aHi;
+in vec2 a_aLo;
+in vec2 a_bHi;
+in vec2 a_bLo;
+in float a_shapeA;
+in float a_shapeB;
+
+uniform float u_width;
+
+out vec2 v_local;
+flat out float v_len;
+flat out float v_halfWidth;
+flat out vec4 v_color;
+
+void main() {
+	vec4 c = shapeStyle(a_shapeA, 1);
+	v_local = vec2(0.0);
+	v_len = 0.0;
+	v_halfWidth = 0.0;
+	v_color = vec4(0.0);
+	// segment between two rings (last vertex of a shape, first of the next one) or hidden shape
+	if (a_shapeA != a_shapeB || c.a <= 0.0) {
+		gl_Position = HIDDEN;
+		return;
+	}
+
+	vec2 pa = project(a_aHi, a_aLo);
+	vec2 pb = project(a_bHi, a_bLo);
+	vec2 d = pb - pa;
+	float len = length(d);
+	vec2 dir = len > 1e-6 ? d / len : vec2(1.0, 0.0);
+	vec2 nrm = vec2(-dir.y, dir.x);
+
+	float hw = u_width * 0.5;
+	float ext = hw + 1.0;
+	vec2 corner = vec2(float(gl_VertexID & 1), float(gl_VertexID >> 1));
+	float along = mix(-ext, len + ext, corner.x);
+	float across = mix(-ext, ext, corner.y);
+
+	gl_Position = toClip(pa + dir * along + nrm * across);
+	v_local = vec2(along, across);
+	v_len = len;
+	v_halfWidth = hw;
+	v_color = premultiply(c) * u_opacity;
+}
+`;
+
+/** Circles: radius in world units (constant on the ground), border centered on the edge */
+export const SHAPE_CIRCLE_VS: string = /* glsl */ `${COMMON}${SHAPE_STYLE}
+in vec2 a_posHi;
+in vec2 a_posLo;
+in float a_radius;
+in float a_shape;
+
+uniform float u_strokeWidth;
+
+out vec2 v_p;
+flat out float v_radius;
+flat out float v_halfStroke;
+flat out vec4 v_fill;
+flat out vec4 v_stroke;
+
+void main() {
+	vec4 fill = shapeStyle(a_shape, 0);
+	vec4 stroke = shapeStyle(a_shape, 1);
+	float hs = stroke.a > 0.0 ? u_strokeWidth * 0.5 : 0.0;
+	// world units => CSS px
+	float r = a_radius * u_scale;
+	float ext = r + hs + 1.5;
+	vec2 corner = vec2(float(gl_VertexID & 1), float(gl_VertexID >> 1)) * 2.0 - 1.0;
+
+	v_p = corner * ext;
+	v_radius = r;
+	v_halfStroke = hs;
+	v_fill = premultiply(fill) * u_opacity;
+	v_stroke = premultiply(stroke) * u_opacity;
+	gl_Position = fill.a > 0.0 || hs > 0.0
+		? toClip(project(a_posHi, a_posLo) + corner * ext)
+		: HIDDEN;
+}
+`;
+
+export const SHAPE_CIRCLE_FS: string = /* glsl */ `#version 300 es
+precision highp float;
+in vec2 v_p;
+flat in float v_radius;
+flat in float v_halfStroke;
+flat in vec4 v_fill;
+flat in vec4 v_stroke;
+out vec4 o_color;
+void main() {
+	float d = length(v_p);
+	// exact pixel coverage: one device pixel ramp centered on the edges
+	float aa = max(fwidth(d), 1e-3);
+	float fill = clamp((v_radius - d) / aa + 0.5, 0.0, 1.0);
+	float stroke = v_halfStroke > 0.0
+		? clamp((v_halfStroke - abs(d - v_radius)) / aa + 0.5, 0.0, 1.0)
+		: 0.0;
+	vec4 s = v_stroke * stroke;
+	vec4 c = s + v_fill * fill * (1.0 - s.a);
+	if (c.a <= 0.0) {
+		discard;
+	}
+	o_color = c;
+}
+`;
