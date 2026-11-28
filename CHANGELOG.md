@@ -1,6 +1,10 @@
 KnGmapClusterer Changelog
 ==========
 
+5.1.1 (2026-11-28):
+----------------------------
+* Node.js 22.12+ supported (was 24+)
+
 5.1.0 (2026-11-28):
 ----------------------------
 * KnShapeLayer: circles (radius in meters) and polygons drawn with WebGL2: built in the worker or in slices of 8 ms (no freeze), 4 draw calls whatever the number of shapes, geometry never rebuilt when panning or zooming, hover, labels, nested shapes (the smallest wins the clicks), getAt(), setHidden() (editing with a native google.maps.Polygon / Circle), geometry cached by shape object on reload
