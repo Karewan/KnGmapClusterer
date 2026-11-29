@@ -141,7 +141,7 @@ import { KnRouteLayer } from "kn-gmap-clusterer";
 const route = new KnRouteLayer<TrackPoint>(map, {
 	color: (a, b) => speedColor(a.speed), // or a single color
 	width: 6,
-	arrows: { spacing: 70 }, // direction arrows (size, color, outline), false to disable
+	arrows: { spacing: 70 }, // direction arrows, min 70 px apart (size, color, outline), false to disable
 	points: { minZoom: 15 }, // intermediate points visible from zoom 15
 	pinned: (p, i, all) => i === 0 || i === all.length - 1 || p.event != null,
 	time: (p) => p.date, // enables durations and speeds
@@ -155,6 +155,10 @@ route.getStats();
 ```
 
 The line is simplified (Douglas-Peucker) for each zoom, precomputed once in the worker.
+
+The arrows are at fixed distances along the route: `spacing` is the minimum gap in CSS px, set at
+each whole zoom level, so it goes from `spacing` to 2 × `spacing` between two levels. The next level
+adds one arrow between each pair: no arrow moves when zooming or panning.
 
 ## Zones
 

@@ -2,26 +2,32 @@
  * GLSL ES 3.00 shaders.
  *
  * Positions are world coordinates ([0, 1] web mercator) split in high/low float32 parts,
- * projected relatively to the view center to keep the precision at high zoom levels.
+ * projected relatively to the view center to keep the precision at high zoom levels. A copy of the
+ * world (wrap at the antimeridian) is drawn with the center shifted on the CPU, in double.
  * All the sizes are in CSS pixels.
  */
 
-const COMMON = /* glsl */ `#version 300 es
+/** Uniforms and functions shared by the vertex shaders (exported for the precision example) */
+export const COMMON: string = /* glsl */ `#version 300 es
 precision highp float;
 
 uniform vec2 u_viewport;
 uniform vec2 u_centerHi;
 uniform vec2 u_centerLo;
 uniform float u_scale;
-uniform float u_worldOffset;
 uniform float u_dpr;
 uniform float u_anim;
 uniform float u_opacity;
+uniform float u_one;
 
-// world position => CSS px relative to the canvas center
+// world position => CSS px relative to the canvas center. hi - u_centerHi is exact (two close
+// float32) only when it is computed first: the Metal compiler (ANGLE: Safari, Chromium on macOS)
+// reassociates the sum into (hi + lo) - ..., rounded to float32 (12 px at zoom 20). The product by
+// u_one (1.0, a uniform the compiler cannot fold) keeps the order.
+// No world offset added here: before it, d would be ~1 on a copy of the world near the antimeridian
+// (rounded to float32, up to 16 px at zoom 20), the renderer shifts the center of the copy instead.
 vec2 project(vec2 hi, vec2 lo) {
-	vec2 d = (hi - u_centerHi) + (lo - u_centerLo);
-	d.x += u_worldOffset;
+	vec2 d = (hi - u_centerHi) * u_one + (lo - u_centerLo);
 	return d * u_scale;
 }
 

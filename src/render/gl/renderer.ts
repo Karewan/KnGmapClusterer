@@ -5,7 +5,7 @@
 
 import type { KnView } from "../view.ts";
 import { Atlas } from "./atlas.ts";
-import type { InstanceBuffer } from "./instances.ts";
+import { type InstanceBuffer, writePos } from "./instances.ts";
 import {
 	CIRCLE,
 	HEAT,
@@ -59,10 +59,10 @@ const UNIFORMS = [
 	"u_centerHi",
 	"u_centerLo",
 	"u_scale",
-	"u_worldOffset",
 	"u_dpr",
 	"u_anim",
 	"u_opacity",
+	"u_one",
 	"u_atlas",
 	"u_widthAdd",
 	"u_colorOverride",
@@ -192,6 +192,8 @@ export class Renderer {
 	} | null = null;
 	private readonly buffers = new WeakMap<InstanceBuffer, GpuBuffer>();
 	private view: KnView | null = null;
+	/** view center of a copy of the world: x high, y high, x low, y low */
+	private readonly center = new Float32Array(4);
 
 	constructor(gl: WebGL2RenderingContext, dpr: number) {
 		this.gl = gl;
@@ -285,7 +287,7 @@ export class Renderer {
 		this.setViewUniforms(p, view, opts);
 		gl.enable(gl.STENCIL_TEST);
 		for (const offset of view.worldOffsets) {
-			gl.uniform1f(p.uniforms["u_worldOffset"] ?? null, offset);
+			this.setCenter(p, view, offset);
 			for (const poly of polygons) {
 				if (poly.count < 3) {
 					continue;
@@ -479,7 +481,7 @@ export class Renderer {
 			gl.uniform1f(p.uniforms["u_width"] ?? null, strokeWidth);
 			gl.uniform1f(p.uniforms["u_strokeWidth"] ?? null, strokeWidth);
 			for (const offset of view.worldOffsets) {
-				gl.uniform1f(p.uniforms["u_worldOffset"] ?? null, offset);
+				this.setCenter(p, view, offset);
 				draw();
 			}
 		};
@@ -662,19 +664,31 @@ export class Renderer {
 		this.styles.delete(styles);
 	}
 
-	/** Uniforms of the view (projection) */
+	/** Uniforms of the view (projection), the center is set for each copy of the world (setCenter) */
 	private setViewUniforms(p: Program, view: KnView, opts: DrawOptions): void {
 		const gl = this.gl;
 		const u = p.uniforms;
-		const cxHi = Math.fround(view.centerX);
-		const cyHi = Math.fround(view.centerY);
 		gl.uniform2f(u["u_viewport"] ?? null, view.width, view.height);
-		gl.uniform2f(u["u_centerHi"] ?? null, cxHi, cyHi);
-		gl.uniform2f(u["u_centerLo"] ?? null, view.centerX - cxHi, view.centerY - cyHi);
 		gl.uniform1f(u["u_scale"] ?? null, view.scale);
 		gl.uniform1f(u["u_dpr"] ?? null, view.dpr);
 		gl.uniform1f(u["u_anim"] ?? null, opts.anim ?? 1);
 		gl.uniform1f(u["u_opacity"] ?? null, opts.opacity ?? 1);
+		// keeps the order of the high / low sum in project() (see shaders.ts)
+		gl.uniform1f(u["u_one"] ?? null, 1);
+	}
+
+	/**
+	 * View center (high / low parts) for a copy of the world: the copy drawn at x + offset is the
+	 * world seen from centerX - offset, computed in double. In the shader, hi - u_centerHi stays the
+	 * difference of two close values, also near the antimeridian
+	 */
+	private setCenter(p: Program, view: KnView, offset: number): void {
+		const gl = this.gl;
+		const u = p.uniforms;
+		const c = this.center;
+		writePos(c, 0, view.centerX - offset, view.centerY);
+		gl.uniform2f(u["u_centerHi"] ?? null, c[0] as number, c[1] as number);
+		gl.uniform2f(u["u_centerLo"] ?? null, c[2] as number, c[3] as number);
 	}
 
 	private draw(
@@ -692,12 +706,11 @@ export class Renderer {
 		gl.useProgram(p.program);
 		this.bindBuffer(p, buf);
 
-		const u = p.uniforms;
 		this.setViewUniforms(p, view, opts);
 		setup?.(p);
 
 		for (const offset of view.worldOffsets) {
-			gl.uniform1f(u["u_worldOffset"] ?? null, offset);
+			this.setCenter(p, view, offset);
 			gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, buf.count);
 		}
 		gl.bindVertexArray(null);

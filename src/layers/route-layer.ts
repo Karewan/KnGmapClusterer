@@ -1,6 +1,6 @@
 /**
  * KnRouteLayer: a route (polyline) drawn with WebGL2
- * - direction arrows at a constant spacing in pixels,
+ * - direction arrows at fixed distances along the route (min spacing in pixels), still when zooming,
  * - Douglas-Peucker simplification precomputed for every zoom,
  * - intermediate points visible from a zoom level, pinned points always visible,
  * - per segment color (speed...).
@@ -9,6 +9,7 @@
 import { encode } from "../core/cluster-index.ts";
 import { buildGrid, SpatialGrid } from "../core/grid.ts";
 import { latY, lngX } from "../core/mercator.ts";
+import { arrowSpacing, cumulativeDistances, routeArrows } from "../core/route-arrows.ts";
 import { type KnRouteStats, routeStats } from "../core/route-stats.ts";
 import { simplifiedIndices } from "../core/simplify.ts";
 import { whenMapReadyForViewport } from "../maps/ready.ts";
@@ -38,7 +39,11 @@ export interface KnRouteEvent<T> extends KnEventBase {
 }
 
 export interface KnRouteArrows {
-	/** distance between two arrows in CSS px (default 70) */
+	/**
+	 * min distance between two arrows in CSS px (default 70). The arrows are at fixed distances along
+	 * the route, set at each whole zoom level: between two levels the gap goes from spacing to
+	 * 2 x spacing, the next level adds one arrow between each pair. No arrow moves when zooming.
+	 */
 	readonly spacing?: number;
 	/** arrow size in CSS px (default: 2.7 x the line width, min 16) */
 	readonly size?: number;
@@ -122,6 +127,8 @@ export class KnRouteLayer<T extends KnPoint = KnPoint> {
 	private points: readonly T[] = [];
 	private wx: Float64Array = new Float64Array(0);
 	private wy: Float64Array = new Float64Array(0);
+	/** distance (world units) of every point from the start of the route */
+	private cumAll: Float64Array = new Float64Array(0);
 	private importance: Float64Array = new Float64Array(0);
 	private colors = new Uint32Array(0);
 	private grid: SpatialGrid | null = null;
@@ -134,8 +141,11 @@ export class KnRouteLayer<T extends KnPoint = KnPoint> {
 	private readonly hits = new HitList();
 	private dirty = true;
 	private atlasGen = -1;
+	/** whole zoom of the simplified line, and of the sprites */
 	private lineZoom = Number.NaN;
 	private spriteZoom = Number.NaN;
+	/** intermediate points shown (minZoom reached) */
+	private pointsShown = false;
 	private box:
 		| [
 				number,
@@ -144,9 +154,8 @@ export class KnRouteLayer<T extends KnPoint = KnPoint> {
 				number,
 		  ]
 		| null = null;
-	/** simplified vertices of the current zoom, and their cumulative distance */
+	/** simplified vertices of the current zoom */
 	private kept: number[] = [];
-	private cum: Float64Array = new Float64Array(0);
 	private renderer: Renderer | null = null;
 	private readonly info: KnInfoWindow;
 	private infoOpen = false;
@@ -207,6 +216,7 @@ export class KnRouteLayer<T extends KnPoint = KnPoint> {
 			wx[i] = lngX(p.x);
 			wy[i] = latY(p.y);
 		}
+		const cumAll = cumulativeDistances(wx, wy);
 
 		if (options.fit ?? this.opts.fit ?? true) {
 			this.fitBounds(points);
@@ -234,6 +244,7 @@ export class KnRouteLayer<T extends KnPoint = KnPoint> {
 		this.points = points;
 		this.wx = wx;
 		this.wy = wy;
+		this.cumAll = cumAll;
 		this.importance = importance;
 		this.prepare();
 	}
@@ -256,6 +267,7 @@ export class KnRouteLayer<T extends KnPoint = KnPoint> {
 		this.points = [];
 		this.wx = new Float64Array(0);
 		this.wy = new Float64Array(0);
+		this.cumAll = new Float64Array(0);
 		this.importance = new Float64Array(0);
 		this.prepare();
 	}
@@ -407,7 +419,7 @@ export class KnRouteLayer<T extends KnPoint = KnPoint> {
 
 	private render(r: Renderer, view: KnView): boolean {
 		this.renderer = r;
-		const zoom = Math.floor(view.zoom);
+		const zoom = Math.floor(view.zoom + 1e-9);
 		const atlasChanged = r.atlas.generation !== this.atlasGen;
 
 		if (zoom !== this.lineZoom || this.dirty) {
@@ -421,8 +433,18 @@ export class KnRouteLayer<T extends KnPoint = KnPoint> {
 			view.minY >= box[1] &&
 			view.maxX <= box[2] &&
 			view.maxY <= box[3];
-		if (this.dirty || atlasChanged || !inside || view.zoom !== this.spriteZoom) {
-			this.spriteZoom = view.zoom;
+		const po = this.opts.points ?? {};
+		const pointsShown = po !== false && view.zoom >= (po.minZoom ?? 15);
+		// the arrows only depend on the whole zoom: not rebuilt on every frame of a zoom animation
+		if (
+			this.dirty ||
+			atlasChanged ||
+			!inside ||
+			zoom !== this.spriteZoom ||
+			pointsShown !== this.pointsShown
+		) {
+			this.spriteZoom = zoom;
+			this.pointsShown = pointsShown;
 			const gen = r.atlas.generation;
 			this.rebuildSprites(r, view);
 			if (r.atlas.generation !== gen) {
@@ -459,13 +481,11 @@ export class KnRouteLayer<T extends KnPoint = KnPoint> {
 		const n = this.points.length;
 		if (n < 2) {
 			this.kept = [];
-			this.cum = new Float64Array(0);
 			return;
 		}
 
 		const tolerance = (this.opts.simplify ?? 0.5) / (256 * 2 ** zoom);
 		const kept = simplifiedIndices(this.importance, tolerance);
-		const cum = new Float64Array(kept.length);
 		const { wx, wy } = this;
 
 		for (let j = 1; j < kept.length; j++) {
@@ -475,13 +495,11 @@ export class KnRouteLayer<T extends KnPoint = KnPoint> {
 			const ay = wy[a] as number;
 			const bx = wx[b] as number;
 			const by = wy[b] as number;
-			cum[j] = (cum[j - 1] as number) + Math.hypot(bx - ax, by - ay);
 			// line width is set by the draw call (widthAdd), the instances have width 1
 			pushLine(this.lines, ax, ay, bx, by, this.colors[a] as number, 1);
 		}
 
 		this.kept = kept;
-		this.cum = cum;
 	}
 
 	/** Arrows (visible part), points and pinned points */
@@ -508,11 +526,11 @@ export class KnRouteLayer<T extends KnPoint = KnPoint> {
 		];
 		this.box = box;
 
-		this.rebuildArrows(r, view, box);
+		this.rebuildArrows(r, box);
 
 		// intermediate points
 		const po = this.opts.points ?? {};
-		if (po !== false && view.zoom >= (po.minZoom ?? 15) && this.grid) {
+		if (po !== false && this.pointsShown && this.grid) {
 			const ids: number[] = [];
 			const scale = 2 ** 30;
 			this.grid.range(
@@ -537,9 +555,9 @@ export class KnRouteLayer<T extends KnPoint = KnPoint> {
 		}
 	}
 
+	/** Arrows of the simplified line (lineZoom) crossing the box */
 	private rebuildArrows(
 		r: Renderer,
-		view: KnView,
 		box: [
 			number,
 			number,
@@ -548,72 +566,28 @@ export class KnRouteLayer<T extends KnPoint = KnPoint> {
 		],
 	): void {
 		const a = this.opts.arrows ?? {};
-		const kept = this.kept;
-		if (a === false || kept.length < 2) {
+		if (a === false || this.kept.length < 2) {
 			return;
 		}
 
-		const spacing = (a.spacing ?? 70) / view.scale;
 		const entry = getArrow(
 			r.atlas,
 			a.size ?? Math.max(16, Math.round((this.opts.width ?? 6) * 2.7)),
 			a.color ?? "#fff",
 			a.outline ?? "rgba(0,0,0,0.7)",
 		);
-		const color = WHITE;
-		const { wx, wy, cum } = this;
-		let count = 0;
-
-		for (let j = 1; j < kept.length && count < MAX_ARROWS; j++) {
-			const i0 = kept[j - 1] as number;
-			const i1 = kept[j] as number;
-			const ax = wx[i0] as number;
-			const ay = wy[i0] as number;
-			const bx = wx[i1] as number;
-			const by = wy[i1] as number;
-
-			// segment outside of the box
-			if (
-				Math.max(ax, bx) < box[0] ||
-				Math.min(ax, bx) > box[2] ||
-				Math.max(ay, by) < box[1] ||
-				Math.min(ay, by) > box[3]
-			) {
-				continue;
-			}
-
-			const d0 = cum[j - 1] as number;
-			const d1 = cum[j] as number;
-			const len = d1 - d0;
-			if (len <= 0) {
-				continue;
-			}
-			const rotation = Math.atan2(by - ay, bx - ax);
-			// arrows at constant distance from the start of the route (stable when panning)
-			for (
-				let k = Math.ceil((d0 + spacing / 2) / spacing);
-				k * spacing - spacing / 2 < d1;
-				k++
-			) {
-				const t = (k * spacing - spacing / 2 - d0) / len;
-				if (t < 0 || t > 1) {
-					continue;
-				}
-				pushSprite(
-					this.arrows,
-					ax + (bx - ax) * t,
-					ay + (by - ay) * t,
-					entry,
-					0,
-					0,
-					color,
-					rotation,
-				);
-				if (++count >= MAX_ARROWS) {
-					break;
-				}
-			}
-		}
+		// distances measured on the full route and spacing of the whole zoom: the arrows of a zoom
+		// are kept at the next one, they never move
+		routeArrows(
+			this.wx,
+			this.wy,
+			this.cumAll,
+			this.kept,
+			arrowSpacing(a.spacing ?? 70, this.lineZoom),
+			box,
+			MAX_ARROWS,
+			(x, y, rotation) => pushSprite(this.arrows, x, y, entry, 0, 0, WHITE, rotation),
+		);
 	}
 
 	private pointIcon(i: number, po: KnRoutePoints<T>): KnIcon {

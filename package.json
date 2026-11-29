@@ -1,6 +1,6 @@
 {
 	"name": "kn-gmap-clusterer",
-	"version": "5.1.1",
+	"version": "5.1.2",
 	"description": "Ultra fast WebGL marker clusterer, routes, shapes and map manager for Google Maps (raster maps, no mapId required)",
 	"author": "Florent VIALATTE",
 	"license": "MIT",

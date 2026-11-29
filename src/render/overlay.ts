@@ -7,6 +7,7 @@
  */
 
 import { latY, lngX } from "../core/mercator.ts";
+import { mapViewport } from "../maps/ready.ts";
 import { Renderer } from "./gl/renderer.ts";
 import { onImageLoaded } from "./icons.ts";
 import { KnInfoWindow } from "./info-window.ts";
@@ -101,6 +102,7 @@ export class KnOverlay implements OverlayOwner {
 	private readonly ov: google.maps.OverlayView;
 	private readonly layers: OverlayLayer[] = [];
 	private readonly listeners: google.maps.MapsEventListener[] = [];
+	private readonly resize: ResizeObserver | null = null;
 	private readonly unsubscribe: () => void;
 	private frame = 0;
 	private lost = false;
@@ -191,6 +193,16 @@ export class KnOverlay implements OverlayOwner {
 			map.addListener("bounds_changed", () => this.requestRender()),
 		);
 
+		// size of the map (fullscreen, layout): the canvas must follow even without bounds_changed
+		if (typeof ResizeObserver !== "undefined") {
+			this.resize = new ResizeObserver(() => this.requestRender());
+			const div = map.getDiv();
+			this.resize.observe(div);
+			if (div.firstElementChild) {
+				this.resize.observe(div.firstElementChild);
+			}
+		}
+
 		const Ctor = getOverlayCtor();
 		this.ov = new Ctor(this);
 		this.ov.setMap(map);
@@ -261,6 +273,7 @@ export class KnOverlay implements OverlayOwner {
 		for (const l of this.listeners) {
 			l.remove();
 		}
+		this.resize?.disconnect();
 		this.unsubscribe();
 		if (this.frame) {
 			cancelAnimationFrame(this.frame);
@@ -283,9 +296,10 @@ export class KnOverlay implements OverlayOwner {
 			this.frame = 0;
 		}
 
-		const div = this.map.getDiv();
-		const w = div.clientWidth;
-		const h = div.clientHeight;
+		// in fullscreen, the element showing the map is bigger than map.getDiv()
+		const viewport = mapViewport(this.map);
+		const w = viewport.clientWidth;
+		const h = viewport.clientHeight;
 		if (w === 0 || h === 0) {
 			return;
 		}

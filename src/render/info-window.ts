@@ -3,6 +3,7 @@
  * CSS variables --kn-info-*). One per map, shared by every layer: opening one closes the previous.
  */
 
+import { mapViewport } from "../maps/ready.ts";
 import type { KnPoint } from "../types.ts";
 
 /** Content of an info window: HTML string or DOM node, null/undefined for none */
@@ -377,7 +378,8 @@ export class KnInfoWindow implements Owner {
 		}
 		const margin = 12;
 		const box = this.element.getBoundingClientRect();
-		const map = this.map.getDiv().getBoundingClientRect();
+		// in fullscreen, the element showing the map is bigger than map.getDiv()
+		const map = mapViewport(this.map).getBoundingClientRect();
 		let dx = 0;
 		let dy = 0;
 		if (box.left < map.left + margin) {

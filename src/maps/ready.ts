@@ -16,6 +16,18 @@ export function whenMapReady(map: google.maps.Map, cb: () => void, tries = 20): 
 	google.maps.event.addListenerOnce(map, "idle", () => whenMapReady(map, cb, tries - 1));
 }
 
+/**
+ * Element showing the map: the fullscreen control of Google puts the first child of map.getDiv() in
+ * full screen, the div keeps its size in the page
+ */
+export function mapViewport(map: google.maps.Map): HTMLElement {
+	const div = map.getDiv();
+	const inner = div.firstElementChild;
+	return inner instanceof HTMLElement && inner.clientWidth > 0 && inner.clientHeight > 0
+		? inner
+		: div;
+}
+
 const viewportTokens = new WeakMap<google.maps.Map, number>();
 
 /**

@@ -1,0 +1,65 @@
+<!doctype html>
+<html lang="en">
+	<head>
+		<meta charset="utf-8">
+		<meta name="viewport" content="width=device-width, initial-scale=1">
+		<title>Projection precision - KnGmapClusterer</title>
+		<link rel="stylesheet" href="./style.css">
+		<style>
+		main {
+			max-width: 760px;
+			margin: 32px auto;
+			padding: 0 16px;
+		}
+		h1 {
+			font-size: 20px;
+		}
+		a {
+			color: var(--accent);
+		}
+		table {
+			width: 100%;
+			margin-top: 16px;
+			border-collapse: collapse;
+			font-variant-numeric: tabular-nums;
+		}
+		th,
+		td {
+			padding: 6px 8px;
+			border-bottom: 1px solid var(--border);
+			text-align: left;
+		}
+		#status {
+			margin-top: 16px;
+			font-weight: 600;
+		}
+		.ok {
+			color: #1e8e3e;
+		}
+		.fail {
+			color: #d93025;
+		}
+		.muted {
+			color: var(--muted);
+		}
+		</style>
+	</head>
+	<body>
+		<main>
+			<h1>Projection precision</h1>
+			<p>
+				<code>project()</code>
+				of the shaders computed on the GPU (transform feedback) versus the same projection
+				in double on the CPU, max error over 64 points. Expected:
+				<b>0.000 px</b>. The 5.1.1 projection is a reference: about 12 px at zoom 20 on the
+				Metal backend (Safari, Chromium on macOS), about 13 px at zoom 20 near the
+				antimeridian on every GPU.
+				<a href="../index.html">← examples</a>
+			</p>
+			<p class="muted">Renderer: <span id="renderer">-</span></p>
+			<div id="status">running</div>
+			<table id="results"></table>
+		</main>
+		<script type="module" src="./precision.ts"></script>
+	</body>
+</html>

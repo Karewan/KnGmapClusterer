@@ -1,6 +1,16 @@
 KnGmapClusterer Changelog
 ==========
 
+5.1.2 (2026-11-29):
+----------------------------
+* Fixed: direction arrows of KnRouteLayer off the line by steps of several pixels at high zoom (18 to 20) on macOS (Safari, Chromium / Brave: Metal backend), the shader compiler reassociated the high / low sum of the projection, rounded to float32 (up to 12 px at zoom 20)
+* Fixed: markers trembling when panning the map on macOS (same cause, 0.7 px at zoom 16)
+* Fixed: precision on the copies of the world near the antimeridian (180° meridian) at high zoom, on every GPU: the offset of the copy was added after the subtraction of the view center, rounded to float32 (up to 16 px at zoom 20), the center of each copy is now shifted on the CPU in double
+* Fixed: KnRouteLayer arrows doubling then moving back during the zoom animation: arrows at the multiples of the spacing of the distance from the start, measured on the full route (not on the simplified line), the arrows of a zoom are kept at the next one and none moves, no more rebuild on every frame of the animation
+* KnRouteLayer: arrows.spacing is now the minimum distance between two arrows: set at each whole zoom level, the gap goes from spacing to 2 x spacing px between two levels (was the exact distance at every zoom)
+* Fixed: fullscreen (control of Google Maps): the WebGL canvas kept the size and center of the map div in the page, the info window auto pan too
+* Examples: projection precision page (shader projection on the GPU vs double)
+
 5.1.1 (2026-11-28):
 ----------------------------
 * Node.js 22.12+ supported (was 24+)
